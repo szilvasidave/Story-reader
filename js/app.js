@@ -5,6 +5,7 @@ import { sampleBooks } from './sample.js';
 import { pickSamples } from './profile.js';
 import { buildContext, unitsForBlock } from './marks.js';
 import { Reader, renderUnit } from './reader.js';
+import { tocFor, chapterAt } from './toc.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -50,8 +51,20 @@ function loadPos(id) {
   try { return JSON.parse(localStorage.getItem('sr-pos-' + id) || 'null'); } catch (e) { return null; }
 }
 function savePos(id, pos, fraction) {
-  try { localStorage.setItem('sr-pos-' + id, JSON.stringify({ b: pos.b, o: pos.o, f: fraction })); } catch (e) { /* ignore */ }
+  try { localStorage.setItem('sr-pos-' + id, JSON.stringify({ b: pos.b, o: pos.o, f: fraction, t: Date.now() })); } catch (e) { /* ignore */ }
 }
+// The book that was open last, so the app can return to it on the next start.
+function lastBook() {
+  try { return localStorage.getItem('sr-last') || ''; } catch (e) { return ''; }
+}
+function setLastBook(id) {
+  try { if (id) localStorage.setItem('sr-last', id); else localStorage.removeItem('sr-last'); } catch (e) { /* ignore */ }
+}
+
+// Example books: real, freely available EPUB files that ship with the app.
+const EXAMPLES = [
+  { id: 'wind-in-the-willows', file: 'examples/the-wind-in-the-willows.epub', title: 'The Wind in the Willows', author: 'Kenneth Grahame' },
+];
 
 // ---------------------------------------------------------------- screens
 
@@ -65,7 +78,7 @@ let wakeLock = null;
 
 const reader = new Reader(readerEl, {
   onPosition: (pos, fraction) => { if (current) savePos(current.id, pos, fraction); },
-  onEnd: () => showLibrary(),
+  onEnd: () => showLibrary(true),
 });
 
 async function keepAwake(on) {
@@ -88,9 +101,11 @@ function say(text) {
   msgEl.hidden = !text;
 }
 
-async function showLibrary() {
+async function showLibrary(leaving) {
   if (current) reader.close();
   current = null;
+  // leaving a book on purpose: the next start shows the books, not that book
+  if (leaving) setLastBook('');
   keepAwake(false);
   readerEl.hidden = true;
   closeSheet();
@@ -101,11 +116,25 @@ async function showLibrary() {
     for (const s of missing) await putBook(s);
     books = await listBooks();
   }
+  // most recently read first
+  const posOf = {};
+  for (const b of books) posOf[b.id] = loadPos(b.id);
+  const when = (b) => (posOf[b.id] && posOf[b.id].t) || 0;
+  books.sort((x, y) => when(y) - when(x) || (y.added || 0) - (x.added || 0));
+  const resume = $('#resume');
+  const recent = books.find((b) => when(b) > 0 && posOf[b.id].f < 0.995);
+  resume.hidden = !recent;
+  if (recent) {
+    resume.replaceChildren(
+      el('span', 'book-title', '▶ ' + t('resume')),
+      el('span', 'book-meta', recent.title + ' · ' + Math.round(posOf[recent.id].f * 100) + ' %'));
+    resume.onclick = () => openBook(recent.id);
+  }
   const list = $('#books');
   list.replaceChildren();
   for (const b of books) {
     const row = el('div', 'book-row');
-    const pos = loadPos(b.id);
+    const pos = posOf[b.id];
     const open = button('book', null, () => openBook(b.id));
     open.append(el('span', 'book-title', b.title));
     const meta = [];
@@ -118,7 +147,7 @@ async function showLibrary() {
       const rm = button('book-remove', '✕', () => {
         const ask = el('div', 'confirm');
         ask.append(el('span', 'confirm-q', t('removeAsk')),
-          button('big danger', t('yes'), async () => { await deleteBook(b.id); try { localStorage.removeItem('sr-pos-' + b.id); } catch (e) { /* ignore */ } showLibrary(); }),
+          button('big danger', t('yes'), async () => { await deleteBook(b.id); try { localStorage.removeItem('sr-pos-' + b.id); } catch (e) { /* ignore */ } if (lastBook() === b.id) setLastBook(''); showLibrary(); }),
           button('big', t('no'), () => showLibrary()));
         row.replaceChildren(ask);
       });
@@ -126,6 +155,18 @@ async function showLibrary() {
       row.append(rm);
     }
     list.append(row);
+  }
+  // example books that are not on this device yet
+  const exList = $('#examples');
+  exList.replaceChildren();
+  const open = EXAMPLES.filter((x) => !books.some((b) => b.example === x.id));
+  $('#examplesTitle').hidden = !open.length;
+  for (const x of open) {
+    const b = button('book', null, () => loadExample(x));
+    b.append(el('span', 'book-title', x.title), el('span', 'book-meta', x.author + ' · ' + t('exampleHint')));
+    const row = el('div', 'book-row');
+    row.append(b);
+    exList.append(row);
   }
 }
 
@@ -137,7 +178,9 @@ async function openBook(id, skipCheck) {
   if (!book.profile.checked && !skipCheck) { runCheck(book, () => openBook(id, true)); return; }
   libraryEl.hidden = true;
   readerEl.hidden = false;
-  reader.open(book, settings, loadPos(id));
+  reader.open(book, settings, loadPos(id) || book.pos);
+  setLastBook(id);
+  $('#openChapters').hidden = tocFor(book, t('part')).length < 2;
   keepAwake(true);
 }
 
@@ -145,15 +188,35 @@ async function openBook(id, skipCheck) {
 
 const fileInput = $('#file');
 $('#add').addEventListener('click', () => { say(''); fileInput.click(); });
-fileInput.addEventListener('change', async () => {
+fileInput.addEventListener('change', () => {
   const file = fileInput.files && fileInput.files[0];
   fileInput.value = '';
-  if (!file) return;
+  if (file) addBook(file);
+});
+
+async function loadExample(x) {
+  say('');
+  busyEl.hidden = false;
+  let file;
+  try {
+    const res = await fetch(x.file);
+    if (!res.ok) throw new Error('http ' + res.status);
+    file = new File([await res.arrayBuffer()], x.file.split('/').pop());
+  } catch (e) {
+    busyEl.hidden = true;
+    say(t('errNet'));
+    return;
+  }
+  addBook(file, x.id);
+}
+
+async function addBook(file, exampleId) {
   busyEl.hidden = false;
   try {
     // let the "opening" message paint before the heavy work starts
     await new Promise((r) => setTimeout(r, 30));
     const book = await importFile(file);
+    if (exampleId) book.example = exampleId;
     await putBook(book);
     busyEl.hidden = true;
     if (book.fixedLayout) say(t('fixedLayout'));
@@ -164,7 +227,7 @@ fileInput.addEventListener('change', async () => {
     say(t(map[e && e.code] || 'errBad'));
     if (!(e && e.code)) console.error(e);
   }
-});
+}
 
 // ---------------------------------------------------------------- sheets
 
@@ -339,14 +402,6 @@ function openSettings() {
 
     if (current) {
       const book = current;
-      const heads = [];
-      book.blocks.forEach((b, i) => { if (b.t === 'h') heads.push([i, b.runs.map((r) => r.s).join('')]); });
-      if (heads.length > 1) {
-        const sec = el('section', 'set');
-        sec.append(el('h3', '', t('contents')));
-        for (const [i, title] of heads.slice(0, 200)) sec.append(button('big option left', title, () => { closeSheet(); reader.goTo({ b: i, o: 0 }); }));
-        body.append(sec);
-      }
       if (!book.sample) {
         body.append(button('big', t('recheck'), () => {
           book.profile.checked = false;
@@ -360,9 +415,41 @@ function openSettings() {
   });
 }
 
+// Chapters: previous / next and the full list, with the current one marked.
+function openChapters() {
+  const book = current;
+  if (!book) return;
+  const toc = tocFor(book, t('part'));
+  const at = chapterAt(toc, reader.pos.b);
+  const go = (i) => () => { closeSheet(); reader.goTo({ b: toc[i].b, o: 0 }); };
+  openSheet(t('chapters'), (body, head) => {
+    head.append(button('big primary', t('done'), closeSheet));
+    const row = el('div', 'choices');
+    // "previous" first returns to the start of this chapter when you are inside it
+    const inside = at >= 0 && (reader.pos.b > toc[at].b || reader.pos.o > 0);
+    const prevTarget = inside ? at : at - 1;
+    const prev = button('big', '‹ ' + t('prevChapter'), go(Math.max(0, prevTarget)));
+    const next = button('big', t('nextChapter') + ' ›', go(Math.min(toc.length - 1, at + 1)));
+    prev.disabled = prevTarget < 0;
+    next.disabled = at >= toc.length - 1;
+    row.append(prev, next);
+    body.append(row);
+    let marked = null;
+    toc.forEach((entry, i) => {
+      const b = button('big option left', entry.title, go(i));
+      if (i === at) { b.setAttribute('aria-current', 'true'); marked = b; }
+      body.append(b);
+    });
+    if (marked) setTimeout(() => marked.scrollIntoView({ block: 'center' }), 0);
+  });
+}
+
 // ---------------------------------------------------------------- start
 
-$('#toLibrary').addEventListener('click', () => showLibrary());
+$('#toLibrary').addEventListener('click', () => showLibrary(true));
+$('#openChapters').addEventListener('click', openChapters);
+$('#openChapters').setAttribute('aria-label', t('chapters'));
+$('#examplesTitle').textContent = t('examples');
 $('#openSettings').addEventListener('click', openSettings);
 $('#libSettings').addEventListener('click', openSettings);
 $('#toLibrary').setAttribute('aria-label', t('library'));
@@ -375,7 +462,17 @@ $('#foot').textContent = t('privacy');
 document.documentElement.lang = uiLang;
 
 applySettings();
-showLibrary();
+
+// Start where the reader left off: straight back into the last book.
+(async () => {
+  const last = lastBook();
+  const book = last && await getBook(last);
+  if (book && book.profile.checked) openBook(last);
+  else showLibrary();
+})();
+
+// Ask the browser not to clear books and settings when space runs low.
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('./sw.js').catch(() => {});

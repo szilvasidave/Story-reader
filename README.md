@@ -43,7 +43,19 @@ the images. Copy-protected books are refused; the app never removes protection.
 
 - Tap: next phrase. Tap the edge (left by default): back. Swipe works too.
 - Keyboard or Bluetooth pedal: Space / → / Enter next, ← / Backspace back.
+- **☰**: chapters, with previous / next. Uses the book's own table of contents,
+  otherwise its headings, otherwise the files it is made of.
 - **Aa**: text size (18–160 px), colors, line spacing, font, which marks to show.
+
+The app remembers the place in every book and all settings. When it starts, it
+returns to the book that was open last; leaving a book with **‹** shows the
+book list instead, with a **Continue** button on top.
+
+## Example book
+
+The library offers *The Wind in the Willows* by Kenneth Grahame as a real,
+professionally produced EPUB (Standard Ebooks edition, public domain). It goes
+through the same import as any other file. See `examples/README.md`.
 
 ## Development
 
@@ -64,7 +76,7 @@ python3 tests/browser_test.py . /tmp/fixtures /tmp/shots   # needs Playwright an
 Layout: `js/import.js` turns every file into one normalized structure
 (`dom2blocks.js`, `text2blocks.js`, `epub.js`), `js/profile.js` detects the
 book's conventions, `js/marks.js` is the rule engine, `js/reader.js` fills the
-screen at the chosen size.
+screen at the chosen size, `js/toc.js` finds the chapters.
 
 ## Third-party parts
 

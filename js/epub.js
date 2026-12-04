@@ -68,7 +68,10 @@ function checkProtection(files, find) {
 export function epubToBook(buffer) {
   let files;
   try {
-    files = unzipSync(new Uint8Array(buffer));
+    // Only text is unpacked. Pictures can be many megabytes and are not shown.
+    files = unzipSync(new Uint8Array(buffer), {
+      filter: (f) => /^META-INF\//i.test(f.name) || /\.(x?html?|xml|opf|ncx|css)$/i.test(f.name) || f.name === 'mimetype',
+    });
   } catch (e) {
     throw new ImportError('badfile', String(e && e.message));
   }
@@ -115,6 +118,13 @@ export function epubToBook(buffer) {
   }
 
   const blocks = [];
+  const anchors = {}; // "file" and "file#id" -> block number
+  let navHref = '';
+  let ncxHref = '';
+  for (const id in manifest) {
+    if (/\bnav\b/.test(manifest[id].props)) navHref = manifest[id].href;
+    if (/dtbncx/.test(manifest[id].type) || /\.ncx$/i.test(manifest[id].href)) ncxHref = manifest[id].href;
+  }
   for (const ref of byLocal(opf, 'itemref')) {
     const item = manifest[ref.getAttribute('idref')];
     if (!item || /\bnav\b/.test(item.props)) continue;
@@ -130,9 +140,69 @@ export function epubToBook(buffer) {
     let local = css;
     for (const s of doc.querySelectorAll('style')) local = parseCss(s.textContent || '', local);
     const part = domToBlocks(doc.body, local);
-    if (part.length && blocks.length) part[0].sec = 1;
-    for (const b of part) blocks.push(b);
+    if (!part.length) continue;
+    if (blocks.length) part[0].sec = 1;
+    anchors[item.href] = blocks.length;
+    for (const b of part) {
+      if (b.ids) {
+        for (const id of b.ids) anchors[item.href + '#' + id] = blocks.length;
+        delete b.ids;
+      }
+      blocks.push(b);
+    }
   }
+
+  // ---- table of contents: EPUB 3 nav first, then the EPUB 2 NCX
+  const target = (base, href) => {
+    if (!href) return -1;
+    const frag = href.includes('#') ? href.slice(href.indexOf('#') + 1) : '';
+    const file = resolve(base, href);
+    const exact = frag ? anchors[file + '#' + decodeURIComponent(frag)] : undefined;
+    const b = exact != null ? exact : anchors[file];
+    return b != null ? b : -1;
+  };
+  const label = (node) => (node.textContent || '').replace(/\s+/g, ' ').trim();
+  let toc = [];
+  let start = -1;
+  const navBytes = navHref && find(navHref);
+  if (navBytes) {
+    const src = decode(navBytes);
+    let doc = xml(src, 'application/xhtml+xml');
+    if (doc.getElementsByTagName('parsererror').length) doc = xml(src, 'text/html');
+    for (const nav of byLocal(doc, 'nav')) {
+      const type = nav.getAttribute('epub:type') || nav.getAttribute('role') || '';
+      if (/\btoc\b/.test(type) || (!type && !toc.length)) {
+        for (const a of byLocal(nav, 'a')) {
+          const b = target(navHref, a.getAttribute('href'));
+          if (b >= 0 && label(a)) toc.push({ title: label(a), b });
+        }
+      } else if (/landmarks/.test(type)) {
+        // where the story itself begins, after title page and imprint
+        for (const a of byLocal(nav, 'a')) {
+          if (/\bbodymatter\b/.test(a.getAttribute('epub:type') || '')) start = target(navHref, a.getAttribute('href'));
+        }
+      }
+    }
+  }
+  const ncxBytes = !toc.length && ncxHref && find(ncxHref);
+  if (ncxBytes) {
+    const doc = xml(decode(ncxBytes));
+    for (const point of byLocal(doc, 'navPoint')) {
+      const text = byLocal(point, 'text')[0];
+      const content = byLocal(point, 'content')[0];
+      const b = target(ncxHref, content && content.getAttribute('src'));
+      if (b >= 0 && text && label(text)) toc.push({ title: label(text), b });
+    }
+  }
+  if (start < 0) {
+    // EPUB 2: <guide><reference type="text" href="…"/>
+    for (const r of byLocal(opf, 'reference')) {
+      if (/^(text|bodymatter|start)$/i.test(r.getAttribute('type') || '')) start = target(opfPath, r.getAttribute('href'));
+    }
+  }
+  // in reading order, one entry per place
+  toc.sort((x, y) => x.b - y.b);
+  toc = toc.filter((e, i) => i === 0 || e.b !== toc[i - 1].b);
 
   let chars = 0;
   for (const b of blocks) {
@@ -141,5 +211,5 @@ export function epubToBook(buffer) {
   }
   if (chars < 200 && (images > 0 || fixedLayout)) throw new ImportError('pictures');
   if (!chars) throw new ImportError('empty');
-  return { title, author, lang, blocks, fixedLayout };
+  return { title, author, lang, blocks, fixedLayout, toc, start: start > 0 ? start : 0 };
 }

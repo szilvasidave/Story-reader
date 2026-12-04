@@ -44,7 +44,7 @@ export async function listBooks() {
   const all = await tx('readonly', (s) => (s ? s.getAll() : null));
   const books = all || [...memory.values()];
   return books
-    .map((b) => ({ id: b.id, title: b.title, author: b.author, added: b.added, sample: !!b.sample, pos: b.pos, total: b.blocks.length }))
+    .map((b) => ({ id: b.id, title: b.title, author: b.author, added: b.added, sample: !!b.sample, example: b.example || '', pos: b.pos, total: b.blocks.length }))
     .sort((a, b) => (b.added || 0) - (a.added || 0));
 }
 

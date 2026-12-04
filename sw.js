@@ -1,10 +1,10 @@
 // Offline support. Online: always fetch the newest version and remember it.
 // Offline (or a slow network): serve what was remembered.
-const CACHE = 'story-reader-v1';
+const CACHE = 'story-reader-v2';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/i18n.js', 'js/store.js', 'js/import.js', 'js/epub.js', 'js/dom2blocks.js',
-  'js/text2blocks.js', 'js/profile.js', 'js/marks.js', 'js/reader.js', 'js/sample.js',
+  'js/text2blocks.js', 'js/profile.js', 'js/marks.js', 'js/reader.js', 'js/sample.js', 'js/toc.js',
   'vendor/fflate/fflate.js',
   'fonts/atkinson-hyperlegible-latin-400-normal.woff2', 'fonts/atkinson-hyperlegible-latin-400-italic.woff2',
   'fonts/atkinson-hyperlegible-latin-700-normal.woff2', 'fonts/atkinson-hyperlegible-latin-700-italic.woff2',

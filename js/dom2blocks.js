@@ -8,7 +8,7 @@ const BLOCK_TAGS = new Set(('p div section article main header footer aside bloc
 const SKIP_TAGS = new Set('script style head nav svg math img image video audio iframe object template noscript rt rp'.split(' '));
 const ITALIC_TAGS = new Set('i em cite dfn var'.split(' '));
 const BOLD_TAGS = new Set('b strong'.split(' '));
-const VERSE_HINT = /(^|[\s_-])(poem|poetry|verse|vers|stanza|strophe|song|lied|gedicht|lyrics?|rhyme|reim)([\s_-]|\d|$)/i;
+const VERSE_HINT = /(^|[\s_:-])(poem|poetry|verse|vers|stanza|strophe|song|hymn|lied|gedicht|lyrics?|rhyme|reim)([\s_-]|\d|$)/i;
 const BREAK_HINT = /(^|[\s_-])(scene-?break|section-?break|sep(arator)?|ornament|asterism|dinkus|break)([\s_-]|\d|$)/i;
 const BREAK_TEXT = /^\s*([*⁂✻❦•·~#]\s*){1,7}$|^\s*(-\s*){3,}$|^\s*(–\s*){3,}$/;
 
@@ -24,17 +24,21 @@ export function parseCss(css, info) {
     const upright = /font-style\s*:\s*normal/.test(decl);
     const bold = /font-weight\s*:\s*(bold|bolder|[6-9]00)/.test(decl);
     if (!italic && !bold && !upright) continue;
-    for (let sel of m[1].split(',')) {
-      sel = sel.trim().split(/[\s>+~]+/).pop() || '';
-      sel = sel.replace(/:{1,2}[\w-]+(\([^)]*\))?/g, '');
+    for (const full of m[1].split(',')) {
+      // Attribute selectors may contain "~" and spaces; blank them before splitting.
+      const parts = full.trim().replace(/\[[^\]]*\]/g, '[]').split(/\s*[>+~]\s*|\s+/).filter(Boolean);
+      const sel = parts.pop() || '';
       const classes = sel.match(/\.[\w-]+/g);
-      const tag = (sel.match(/^[a-zA-Z][\w-]*/) || [''])[0].toLowerCase();
-      if (classes) {
+      if (classes && !sel.includes(':')) {
         const c = classes[classes.length - 1].slice(1);
         if (italic) info.italic.add(c);
         if (upright) info.upright.add(c);
         if (bold) info.bold.add(c);
-      } else if (tag && !sel.includes('#') && !sel.includes('[')) {
+      } else if (!parts.length && /^[a-zA-Z][\w-]*$/.test(sel)) {
+        // A bare tag rule ("blockquote { … }") applies everywhere. One that depends
+        // on where the tag sits ("section.dedication p { … }") is skipped, so
+        // that a special case never turns the whole book italic.
+        const tag = sel.toLowerCase();
         if (italic) info.italicTags.add(tag);
         if (bold && !/^h[1-6]$/.test(tag)) info.boldTags.add(tag);
       }
@@ -113,6 +117,12 @@ export function domToBlocks(root, cssInfo) {
   const blocks = [];
   let runs = [];
   let hint = { verse: false };
+  let pendingIds = []; // anchors (id="…") waiting for the next block, for the table of contents
+
+  function add(block) {
+    if (pendingIds.length) { block.ids = pendingIds; pendingIds = []; }
+    blocks.push(block);
+  }
 
   function flush(tag) {
     // split at <br> markers
@@ -125,20 +135,21 @@ export function domToBlocks(root, cssInfo) {
     const tidyLines = lines.map(tidy).filter((l) => l.length);
     if (!tidyLines.length) return;
     const text = tidyLines.map((l) => l.map((r) => r.s).join('')).join(' ');
-    if (BREAK_TEXT.test(text)) { blocks.push({ t: 'br' }); return; }
+    if (BREAK_TEXT.test(text)) { add({ t: 'br' }); return; }
     if (tag && /^h[1-6]$/.test(tag)) {
-      blocks.push({ t: 'h', runs: tidy(tidyLines.flatMap((l, n) => (n ? [{ s: ' ' }, ...l] : l))) });
+      add({ t: 'h', runs: tidy(tidyLines.flatMap((l, n) => (n ? [{ s: ' ' }, ...l] : l))) });
       return;
     }
     const longest = Math.max(...tidyLines.map((l) => l.reduce((n, r) => n + r.s.length, 0)));
-    if (tidyLines.length >= 2 && longest <= 64) {
-      blocks.push({ t: 'v', lines: tidyLines });
+    // line breaks inside a paragraph: verse if the lines are short or the book says so
+    if (tidyLines.length >= 2 && (longest <= 64 || hint.verse)) {
+      add({ t: 'v', lines: tidyLines });
       return;
     }
     const joined = tidy(tidyLines.flatMap((l, n) => (n ? [{ s: ' ' }, ...l] : l)));
     const block = { t: 'p', runs: joined };
     if (hint.verse && longest <= 64) block.verseHint = 1;
-    blocks.push(block);
+    add(block);
   }
 
   function walk(node, st) {
@@ -147,8 +158,13 @@ export function domToBlocks(root, cssInfo) {
       if (child.nodeType !== 1) continue;
       const tag = (child.localName || child.nodeName || '').toLowerCase();
       if (SKIP_TAGS.has(tag) || hidden(child)) continue;
+      const anchor = child.getAttribute('id') || (tag === 'a' && child.getAttribute('name'));
+      // An anchor names the next block. One in the middle of a paragraph (a page
+      // marker, say) would point past it, so those are left out.
+      const isBlock = BLOCK_TAGS.has(tag);
+      if (anchor && !isBlock && !runs.some((r) => r.s && r.s.trim())) pendingIds.push(anchor);
       if (tag === 'br') { runs.push({ br: 1, s: '' }); continue; }
-      if (tag === 'hr') { flush(); blocks.push({ t: 'br' }); continue; }
+      if (tag === 'hr') { flush(); add({ t: 'br' }); continue; }
       if (tag === 'sup' || tag === 'sub') {
         // footnote markers: ¹ [1] * – not part of the story
         const t = (child.textContent || '').trim();
@@ -156,9 +172,10 @@ export function domToBlocks(root, cssInfo) {
       }
       const cls = (child.getAttribute('class') || '') + ' ' + (child.getAttribute('epub:type') || '');
       const childStyle = styleOf(child, tag, css, st);
-      if (BLOCK_TAGS.has(tag)) {
+      if (isBlock) {
         flush();
-        if (BREAK_HINT.test(cls) && !(child.textContent || '').trim()) { blocks.push({ t: 'br' }); continue; }
+        if (anchor) pendingIds.push(anchor);
+        if (BREAK_HINT.test(cls) && !(child.textContent || '').trim()) { add({ t: 'br' }); continue; }
         const saved = hint;
         if (VERSE_HINT.test(cls)) hint = { verse: true };
         walk(child, childStyle);
@@ -181,8 +198,14 @@ function mergeVerse(blocks) {
   for (const b of blocks) {
     const last = out[out.length - 1];
     if (b.t === 'p' && b.verseHint) {
-      if (last && last.t === 'v' && last.fromHint) last.lines.push(b.runs);
-      else out.push({ t: 'v', lines: [b.runs], fromHint: 1 });
+      if (last && last.t === 'v' && last.fromHint) {
+        last.lines.push(b.runs);
+        if (b.ids) last.ids = (last.ids || []).concat(b.ids);
+      } else {
+        const v = { t: 'v', lines: [b.runs], fromHint: 1 };
+        if (b.ids) v.ids = b.ids;
+        out.push(v);
+      }
       continue;
     }
     out.push(b);
@@ -191,12 +214,24 @@ function mergeVerse(blocks) {
     const b = out[i];
     if (b.t === 'v' && b.fromHint) {
       delete b.fromHint;
-      if (b.lines.length < 2) out[i] = { t: 'p', runs: b.lines[0] };
+      if (b.lines.length < 2) {
+        out[i] = { t: 'p', runs: b.lines[0] };
+        if (b.ids) out[i].ids = b.ids;
+      }
     }
-    delete b.verseHint;
+    delete out[i].verseHint;
   }
-  // no two scene breaks in a row, none at the very start or end
-  return out.filter((b, i) => !(b.t === 'br' && (i === 0 || i === out.length - 1 || out[i - 1].t === 'br')));
+  // no two scene breaks in a row, none at the very start or end;
+  // anchors of a dropped break move to the block after it
+  const kept = [];
+  let carry = null;
+  out.forEach((b, i) => {
+    const drop = b.t === 'br' && (i === 0 || i === out.length - 1 || out[i - 1].t === 'br');
+    if (drop) { if (b.ids) carry = (carry || []).concat(b.ids); return; }
+    if (carry) { b.ids = carry.concat(b.ids || []); carry = null; }
+    kept.push(b);
+  });
+  return kept;
 }
 
 export function htmlToBook(html) {
@@ -204,6 +239,7 @@ export function htmlToBook(html) {
   let css = parseCss('');
   for (const s of doc.querySelectorAll('style')) css = parseCss(s.textContent || '', css);
   const blocks = domToBlocks(doc.body, css);
+  for (const b of blocks) delete b.ids;
   const title = (doc.querySelector('title') || {}).textContent || '';
   const lang = doc.documentElement.getAttribute('lang') || '';
   return { title: title.trim(), lang, blocks };

@@ -22,16 +22,20 @@
     <h1 id="libTitle">Story Reader</h1>
     <button type="button" id="libSettings" class="icon-btn">Aa</button>
   </header>
+  <button type="button" id="resume" class="big primary resume" hidden></button>
   <button type="button" id="add" class="big primary">+ Add a book</button>
   <input type="file" id="file" hidden accept=".epub,.txt,.text,.md,.html,.htm,.xhtml,application/epub+zip,text/plain,text/html,text/markdown">
   <p id="msg" class="msg" role="alert" hidden></p>
   <div id="books" class="books"></div>
+  <h2 id="examplesTitle" class="section-title" hidden></h2>
+  <div id="examples" class="books"></div>
   <p id="foot" class="foot"></p>
 </main>
 
 <section id="reader" class="screen reader" hidden>
   <header class="bar">
     <button type="button" id="toLibrary" class="icon-btn">‹</button>
+    <button type="button" id="openChapters" class="icon-btn" hidden>☰</button>
     <div class="percent" aria-live="off"></div>
     <button type="button" id="openSettings" class="icon-btn">Aa</button>
   </header>

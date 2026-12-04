@@ -6,8 +6,8 @@ import { buildContext, unitsForBlock, speechSpans, splitSentences, splitClauses,
 import { sampleBooks } from '../js/sample.js';
 
 let passed = 0;
-function test(name, fn) {
-  try { fn(); passed++; } catch (e) { console.error('FAIL', name, '\n  ', e.message); process.exitCode = 1; }
+async function test(name, fn) {
+  try { await fn(); passed++; } catch (e) { console.error('FAIL', name, '\n  ', e.message); process.exitCode = 1; }
 }
 
 function bookFrom(text, lang) {
@@ -20,18 +20,18 @@ function allUnits(book, max = 60) {
   return book.blocks.flatMap((_, b) => unitsForBlock(book, book.profile, ctx, b, max));
 }
 
-test('German low quotes are detected', () => {
+await test('German low quotes are detected', () => {
   const [de] = sampleBooks('de');
   assert.equal(de.profile.quote, 'de_low');
   assert.equal(de.profile.lang, 'de');
 });
 
-test('English curly quotes are detected', () => {
+await test('English curly quotes are detected', () => {
   const [en] = sampleBooks('en');
   assert.equal(en.profile.quote, 'en_curly');
 });
 
-test('speech, cue and intonation in German', () => {
+await test('speech, cue and intonation in German', () => {
   const [de] = sampleBooks('de');
   const units = allUnits(de);
   const u = units.find((x) => x.text.startsWith('„Großmutter'));
@@ -45,14 +45,14 @@ test('speech, cue and intonation in German', () => {
   assert.equal(q.kind, 'speech');
 });
 
-test('no cue when a new sentence follows the speech', () => {
+await test('no cue when a new sentence follows the speech', () => {
   const [de] = sampleBooks('de');
   const u = allUnits(de).find((x) => x.text.startsWith('„Einen Stern?“'));
   assert.equal(u.cue, '');
   assert.equal(u.term, '?');
 });
 
-test('voices alternate between speaking paragraphs', () => {
+await test('voices alternate between speaking paragraphs', () => {
   const [de] = sampleBooks('de');
   const units = allUnits(de);
   const a = units.find((x) => x.text.startsWith('„Großmutter'));
@@ -65,21 +65,21 @@ test('voices alternate between speaking paragraphs', () => {
   assert.equal(b.voice, d.voice);
 });
 
-test('song is detected as verse, one unit per line', () => {
+await test('song is detected as verse, one unit per line', () => {
   const [de] = sampleBooks('de');
   const verse = allUnits(de).filter((x) => x.kind === 'verse');
   assert.equal(verse.length, 4);
   assert.ok(verse[0].text.startsWith('Sternlein, Sternlein, komm heraus'));
 });
 
-test('scene breaks and heading', () => {
+await test('scene breaks and heading', () => {
   const [de] = sampleBooks('de');
   const units = allUnits(de);
   assert.equal(units[0].kind, 'heading');
   assert.equal(units.filter((x) => x.kind === 'break').length, 2);
 });
 
-test('emphasis survives', () => {
+await test('emphasis survives', () => {
   const [de] = sampleBooks('de');
   const u = allUnits(de).find((x) => x.text.includes('Wasser') && x.em && x.em.length);
   assert.ok(u);
@@ -87,7 +87,7 @@ test('emphasis survives', () => {
   assert.equal(u.text.slice(s, e), 'Wasser');
 });
 
-test('English: comma inside the quote makes a cue even before a name', () => {
+await test('English: comma inside the quote makes a cue even before a name', () => {
   const book = bookFrom('“Come here,” Peter said. He waited.\n\n“Why?” asked Anna.\n\n“Run!” Peter was already gone.');
   const units = allUnits(book);
   assert.equal(units.find((x) => x.text.startsWith('“Come here')).cue, 'Peter said');
@@ -95,7 +95,7 @@ test('English: comma inside the quote makes a cue even before a name', () => {
   assert.equal(units.find((x) => x.text.startsWith('“Run!')).cue, '');
 });
 
-test('guillemets pointing inward (German) and outward (French)', () => {
+await test('guillemets pointing inward (German) and outward (French)', () => {
   const de = bookFrom('»Komm mit«, sagte er.\n\n»Nein!«, rief sie.\n\n»Doch.«');
   assert.equal(de.profile.quote, 'de_guil');
   assert.equal(allUnits(de)[0].kind, 'speech');
@@ -104,7 +104,7 @@ test('guillemets pointing inward (German) and outward (French)', () => {
   assert.equal(allUnits(fr)[0].cue, 'dit-il');
 });
 
-test('dash dialogue (Hungarian style)', () => {
+await test('dash dialogue (Hungarian style)', () => {
   const hu = bookFrom('– Jó reggelt! – mondta a medve. – Hogy aludtál?\n\n– Jól – felelte a róka.\n\nA nap már magasan járt.');
   assert.equal(hu.profile.quote, 'dash');
   const units = allUnits(hu);
@@ -116,7 +116,7 @@ test('dash dialogue (Hungarian style)', () => {
   assert.equal(units[units.length - 1].kind, 'narr');
 });
 
-test('straight quotes', () => {
+await test('straight quotes', () => {
   const b = bookFrom('"Hello," she said.\n\n"Who is there?" he asked.\n\nNobody answered.');
   assert.equal(b.profile.quote, 'straight');
   const units = allUnits(b);
@@ -124,7 +124,7 @@ test('straight quotes', () => {
   assert.equal(units.find((x) => x.text.includes('Who is there')).term, '?');
 });
 
-test('UK single quotes with apostrophes inside', () => {
+await test('UK single quotes with apostrophes inside', () => {
   const b = bookFrom('‘I don’t know,’ said Tom. ‘It’s the dog’s bone.’\n\n‘Really?’ asked Ann.\n\n‘Yes.’');
   assert.equal(b.profile.quote, 'en_single');
   const { spans } = speechSpans('‘I don’t know,’ said Tom. ‘It’s the dog’s bone.’', 'en_single');
@@ -132,19 +132,19 @@ test('UK single quotes with apostrophes inside', () => {
   assert.equal(allUnits(b)[0].cue, 'said Tom');
 });
 
-test('a missing closing mark does not swallow the next paragraph', () => {
+await test('a missing closing mark does not swallow the next paragraph', () => {
   const b = bookFrom('„Das ist offen, sagte er.\n\nDann ging er nach Hause und schlief.\n\n„Gut“, sagte sie.');
   const units = allUnits(b);
   assert.equal(units.find((x) => x.text.startsWith('Dann ging')).kind, 'narr');
 });
 
-test('sentence splitting respects abbreviations, ordinals and tags', () => {
+await test('sentence splitting respects abbreviations, ordinals and tags', () => {
   const t = 'Dr. Braun kam am 3. Mai. Er lachte. „Halt!“, rief er laut. Dann ging er.';
   const s = splitSentences(t, 0, t.length).map(([a, z]) => t.slice(a, z).trim());
   assert.deepEqual(s, ['Dr. Braun kam am 3. Mai.', 'Er lachte.', '„Halt!“, rief er laut.', 'Dann ging er.']);
 });
 
-test('long clauses are split near the middle, before small words', () => {
+await test('long clauses are split near the middle, before small words', () => {
   const t = 'Er kletterte auf die große Tanne und streckte die Tatze nach dem kleinen Stern aus';
   const parts = splitClauses(t, 0, t.length, 45).map(([a, z]) => t.slice(a, z).trim());
   assert.ok(parts.length >= 2);
@@ -152,7 +152,7 @@ test('long clauses are split near the middle, before small words', () => {
   assert.equal(parts.join(' '), t);
 });
 
-test('units cover the paragraph text without loss', () => {
+await test('units cover the paragraph text without loss', () => {
   for (const book of sampleBooks('en')) {
     const ctx = buildContext(book, book.profile);
     book.blocks.forEach((block, b) => {
@@ -166,7 +166,7 @@ test('units cover the paragraph text without loss', () => {
   }
 });
 
-test('a unit can be split at a word boundary', () => {
+await test('a unit can be split at a word boundary', () => {
   const u = { text: 'Jeden Abend zählte er die Sterne', s: 10, e: 42, cue: 'x', first: true, em: [[6, 11, 'i']] };
   const [l, r] = splitUnitAt(u, 2);
   assert.equal(l.text, 'Jeden Abend');
@@ -176,11 +176,50 @@ test('a unit can be split at a word boundary', () => {
   assert.deepEqual(l.em, [[6, 11, 'i']]);
 });
 
-test('plain text: wrapped prose is joined, short lines become verse', () => {
+await test('plain text: wrapped prose is joined, short lines become verse', () => {
   const txt = 'This is a paragraph that has been wrapped by hand at a fixed\nwidth, as old plain text files usually are, line after line.\n\nRoses are red,\nviolets are blue.\n\nThe end.';
   const blocks = textToBlocks(txt);
   assert.deepEqual(blocks.map((b) => b.t), ['p', 'v', 'p']);
   assert.equal(blocks[1].lines.length, 2);
+});
+
+await test('stylesheet rules: classes and bare tags count, context-dependent tag rules do not', async () => {
+  const { parseCss } = await import('../js/dom2blocks.js');
+  const css = parseCss(`
+    .kursiv, span.it { font-style: italic }
+    section[epub|type~="dedication"] p { font-style: italic; }
+    hgroup > p[epub|type~="title"] { font-style: italic; font-weight: bold }
+    blockquote { font-style: oblique }
+    div.poem p.line { font-style: italic }
+    p.upright { font-style: normal }
+    a:hover { font-weight: bold }
+    strong.loud { font-weight: 700 }
+    h2 { font-weight: bold }
+  `);
+  assert.deepEqual([...css.italic].sort(), ['it', 'kursiv', 'line']);
+  assert.deepEqual([...css.italicTags], ['blockquote']);
+  assert.deepEqual([...css.upright], ['upright']);
+  assert.deepEqual([...css.bold], ['loud']);
+  assert.deepEqual([...css.boldTags], []);
+});
+
+await test('chapters: own table of contents, else headings, else files', async () => {
+  const { tocFor, chapterAt } = await import('../js/toc.js');
+  const h = (s) => ({ t: 'h', runs: [{ s }] });
+  const para = (s, extra) => ({ t: 'p', runs: [{ s }], ...extra });
+  const withToc = { toc: [{ title: 'A', b: 0 }, { title: 'B', b: 3 }], blocks: [h('x'), para('1'), para('2'), h('y')] };
+  assert.equal(tocFor(withToc).length, 2);
+  assert.equal(tocFor(withToc)[1].title, 'B');
+  const heads = { blocks: [h('One'), para('1'), h('Two'), h('The Second'), para('2'), h('Three')] };
+  assert.deepEqual(tocFor(heads).map((e) => [e.title, e.b]), [['One', 0], ['Two The Second', 2], ['Three', 5]]);
+  const files = { blocks: [para('1'), para('2', { sec: 1 }), para('3'), para('4', { sec: 1 })] };
+  assert.deepEqual(tocFor(files, 'Teil').map((e) => [e.title, e.b]), [['Teil 1', 0], ['Teil 2', 1], ['Teil 3', 3]]);
+  assert.equal(tocFor({ blocks: [para('only')] }).length, 0);
+  const toc = tocFor(heads);
+  assert.equal(chapterAt(toc, 0), 0);
+  assert.equal(chapterAt(toc, 4), 1);
+  assert.equal(chapterAt(toc, 5), 2);
+  assert.equal(chapterAt([{ title: 'x', b: 3 }], 1), -1);
 });
 
 console.log(`${passed} tests passed`);

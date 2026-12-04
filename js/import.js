@@ -49,6 +49,8 @@ export async function importFile(file) {
   book.added = Date.now();
   book.file = name;
   book.profile = detectProfile(book);
-  book.pos = { b: 0, o: 0 };
+  book.toc = book.toc || [];
+  // start where the story begins, not at the title page or imprint
+  book.pos = { b: book.start || 0, o: 0 };
   return book;
 }
